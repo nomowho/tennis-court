@@ -120,6 +120,7 @@ input, select { font: inherit; color: inherit; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 2px 16px 12px; font-size: 13px; color: var(--label-2); }
 .legend span { display: flex; align-items: center; gap: 6px; }
 .legend i { width: 14px; height: 14px; border-radius: 5px; display: block; }
+.card[id^="m-"] { scroll-margin-top: calc(var(--safe-t) + 8px); }
 .m-title { font-size: 20px; font-weight: 700; padding: 14px 16px 6px; }
 .m-title small { font-size: 13px; font-weight: 400; color: var(--label-2); margin-left: 8px; }
 .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding: 0 10px 12px; }
@@ -494,7 +495,7 @@ const DEMO = new URLSearchParams(location.search).has('demo') || location.hash.i
 
 /* ── 狀態 ── */
 const state = { sessions: {}, fees: {}, court: null, ready: false };
-const ui = { tab: 'week', open: null };
+const ui = { tab: 'week', open: null, anchor: null };   // anchor：課表要停靠的月份（'YYYY-MM'），畫出來後用掉
 let pendingRender = false;
 
 const today = () => C.dateStr(new Date());
@@ -577,6 +578,15 @@ function render() {
   const app = document.getElementById('app');
   if (!state.ready) { app.innerHTML = '<div class="empty">載入中…</div>'; return; }
   app.innerHTML = ui.tab === 'week' ? viewWeek() : ui.tab === 'list' ? viewList() : viewTotal();
+  if (ui.tab === 'list' && ui.anchor) anchorList();
+}
+// 課表由舊到新，進來時把畫面停在指定月份（預設當月）；只在進課表／新增課後做一次，之後的同步重畫不會跳動
+function anchorList() {
+  const el = document.getElementById('m-' + ui.anchor);
+  ui.anchor = null;
+  if (!el) return;
+  if (el === document.querySelector('#app .card[id^="m-"]')) window.scrollTo(0, 0);   // 最舊的一個月：回到頂端才看得到色彩說明
+  else el.scrollIntoView({ block: 'start' });
 }
 
 const ICON = {
@@ -671,7 +681,7 @@ function viewList() {
   const byDate = {};
   list.forEach(s => { if (!byDate[s.date]) byDate[s.date] = s; });
   const first = list.length && list[0].date.slice(0, 7) < cur ? list[0].date.slice(0, 7) : cur;
-  // 最新顯示到「本月 + MONTHS_AHEAD」，由新到舊往下排
+  // 由舊到新往下排，最後一個月是「本月 + MONTHS_AHEAD」；進課表時由 anchorList() 把畫面停在當月
   const nx = new Date(Number(cur.slice(0, 4)), Number(cur.slice(5, 7)) - 1 + MONTHS_AHEAD, 1);
   const last = nx.getFullYear() + '-' + String(nx.getMonth() + 1).padStart(2, '0');
   const cards = [];
@@ -697,7 +707,7 @@ function viewList() {
       openS ? `<div class="detail" id="detail"><div class="s-head"><span class="s-date">${longDate(openS.date)}</span>${badge(openS)}</div>${sessionBody(openS)}</div>` : ''}</div>`);
     m++; if (m > 12) { m = 1; y++; }
   }
-  return html + cards.reverse().join('') + `<div class="sec-foot" style="margin-bottom:12px">點有顏色的日期看明細；點空白日期可以加課。</div>`;
+  return html + cards.join('') + `<div class="sec-foot" style="margin-bottom:12px">點有顏色的日期看明細；點空白日期可以加課。</div>`;
 }
 /* 總表 */
 function viewTotal() {
@@ -767,7 +777,12 @@ function getS(id) { const s = state.sessions[id]; return s && s.date ? s : null;
 function getF(id) { const f = state.fees[id]; return f && f.id ? f : null; }
 
 const actions = {
-  tab(d) { ui.tab = d.tab; ui.open = null; render(); window.scrollTo(0, 0); },
+  tab(d) {
+    ui.tab = d.tab; ui.open = null;
+    ui.anchor = d.tab === 'list' ? today().slice(0, 7) : null;
+    render();
+    if (d.tab !== 'list') window.scrollTo(0, 0);
+  },
   open(d) {
     ui.open = ui.open === d.id ? null : d.id; render();
     const el = document.getElementById('detail');
@@ -890,7 +905,7 @@ const actions = {
     s.time = document.getElementById('fTime').value.trim() || C.DEFAULT_TIME;
     s.note = document.getElementById('fNote').value.trim();
     const up = {}; up['sessions/' + s.id] = s;
-    closeSheet(); ui.tab = 'list'; ui.open = s.id;
+    closeSheet(); ui.tab = 'list'; ui.open = s.id; ui.anchor = date.slice(0, 7);
     store.write(up);
   },
   addFee() {
