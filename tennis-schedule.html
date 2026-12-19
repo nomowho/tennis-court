@@ -228,6 +228,9 @@ table.tot td.get { color: var(--green); font-weight: 600; }
   // 這堂課打幾小時（沒設定就是 2 小時）
   function sessionHours(s) { const n = Number(s && s.hours); return n > 0 ? n : HOURS_PER_CLASS; }
 
+  // 教練費：有自己填（s.fee）就用填的，沒填照人數級距
+  function hasCustomFee(s) { return !!s && s.fee != null && s.fee !== '' && Number(s.fee) >= 0; }
+
   function attendees(s) {
     const st = (s && s.students) || {};
     return PEOPLE.filter(n => st[n] && st[n].attend);
@@ -237,7 +240,7 @@ table.tot td.get { color: var(--green); font-weight: 600; }
   function sessionCalc(s) {
     const att = attendees(s);
     const count = att.length;
-    const total = s.rainout ? 0 : (COACH_FEE[count] || 0);
+    const total = s.rainout || !count ? 0 : hasCustomFee(s) ? Number(s.fee) : (COACH_FEE[count] || 0);
     const share = count ? Math.round(total / count) : 0;
     const payer = isPerson(s.payer) ? s.payer : '';
     let status, unpaid = [], debts = [];
@@ -467,7 +470,7 @@ table.tot td.get { color: var(--green); font-weight: 600; }
   }
 
   const api = { PEOPLE, LABEL, COACH_FEE, COURT_RATE, DEFAULT_TIME, dateStr, parseDate, addDays, attendees,
-    HOURS_PER_CLASS, SUMMARY_FROM, sessionHours, seasonTopUp, feeSnapshot, parseDates, courtBalance, offKind, sessionCalc, feeCalc, allDebts, reminderText, pairNet, personSummary, focusSession, missingFridays, makeSession };
+    HOURS_PER_CLASS, SUMMARY_FROM, sessionHours, hasCustomFee, seasonTopUp, feeSnapshot, parseDates, courtBalance, offKind, sessionCalc, feeCalc, allDebts, reminderText, pairNet, personSummary, focusSession, missingFridays, makeSession };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.TennisCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -641,16 +644,22 @@ function sessionBody(s) {
   }
   return `<div class="lbl">誰有上課</div><div class="chips">${chips}</div>
     <div class="sum"><div><b class="num">${c.count} 人</b><span>上課人數</span></div>
-      <div><b class="num">${money(c.total)}</b><span>教練費</span></div>
+      <div><b class="num">${money(c.total)}</b><span>教練費${C.hasCustomFee(s) ? '（自填）' : ''}</span></div>
       <div><b class="num">${c.count ? money(c.share) : '—'}</b><span>每人分攤</span></div></div>
     <div class="lbl">打幾小時</div><div class="chips" style="grid-template-columns:repeat(5,1fr)">${[1, 1.5, 2, 2.5, 3].map(n =>
       `<button class="chip pay${C.sessionHours(s) === n ? ' on' : ''}" data-act="hours" data-id="${id}" data-val="${n}">${n}</button>`).join('')}</div>
+    ${numField(s, 'hoursInput', '自填時數', C.sessionHours(s), '2', '0.5')}
+    ${numField(s, 'feeInput', '自填教練費', C.hasCustomFee(s) ? Number(s.fee) : '', '留空＝照人數自動算', '1')}
     ${c.count ? `<div class="lbl">誰先付給教練</div><div class="chips">${payers}</div>` : ''}
     ${repay}
     ${noteField(s)}
     <div class="s-foot"><button class="btn" data-act="rain" data-id="${id}" data-val="1">雨天</button>
     <button class="btn" data-act="rain" data-id="${id}" data-val="2">停課</button>
     <button class="btn red" data-act="del" data-id="${id}">刪除這堂</button></div>`;
+}
+function numField(s, act, label, value, hint, step) {
+  return `<label style="display:flex;align-items:center;gap:12px;padding:8px 16px 0"><span class="hint" style="padding:0;width:80px;flex:none">${label}</span>
+    <input class="note" type="number" inputmode="decimal" min="0" step="${step}" data-act="${act}" data-id="${esc(s.id)}" value="${value}" placeholder="${hint}"></label>`;
 }
 function noteField(s) {
   return `<div style="padding:12px 16px 0"><input class="note" data-act="note" data-id="${esc(s.id)}" value="${esc(s.note || '')}" placeholder="備註（例如：連假停租一次）" maxlength="80"></div>`;
@@ -1029,7 +1038,15 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
-  if (el.dataset && el.dataset.act === 'note') {
+  const act = el.dataset && el.dataset.act;
+  if (act === 'hoursInput' || act === 'feeInput') {
+    if (!getS(el.dataset.id)) return;
+    const v = el.value.trim(), n = Number(v), isFee = act === 'feeInput';
+    if (v !== '' && !(isFee ? n >= 0 : n > 0 && n <= 12)) return toast(isFee ? '金額請填 0 以上的數字' : '時數請填 0～12 之間');
+    const up = {}; up[`sessions/${el.dataset.id}/${isFee ? 'fee' : 'hours'}`] = v === '' ? null : n;
+    // 稍等再寫入：立刻重畫會把使用者正要點的下一個欄位／按鈕換掉
+    setTimeout(() => store.write(up), 250);
+  } else if (act === 'note') {
     const s = getS(el.dataset.id); if (!s) return;
     const up = {}; up[`sessions/${el.dataset.id}/note`] = el.value.trim();
     store.write(up);
@@ -1037,6 +1054,9 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'fDates' || e.target.id === 'fStart') updateFeeForm();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('note')) e.target.blur();
 });
 document.addEventListener('focusout', e => {
   if (e.target.classList && e.target.classList.contains('note')) setTimeout(() => { if (pendingRender) render(); }, 0);
